@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+*.swp
+
+# Xcode
+build/
+DerivedData/
+*.xcuserdata
+*.xcworkspace
+xcuserdata/
+
+# Go
+Backend/roam-server
+
+# Environment
+.env
+*.env.local
+
+# IDE
+.idea/
+.vscode/
+
+# Docker
+docker-compose.override.yml
+
+# Large binary tools (download separately)
+tools/
+
+# Large data files (download via setup script)
+Backend/data/*.geojson
+
+# Xcode user state
+*.xcuserstate

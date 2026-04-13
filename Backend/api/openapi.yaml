@@ -1,0 +1,837 @@
+openapi: 3.1.0
+info:
+  title: Roam API
+  description: Backend API for Roam — a gamified walking/running app with fog-of-war map exploration
+  version: 1.0.0
+  contact:
+    name: Roam Team
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development
+
+tags:
+  - name: Auth
+    description: Authentication (anonymous-first, deferred sign-up)
+  - name: Fog
+    description: Fog-of-war tile management and coverage
+  - name: Activities
+    description: Walk/run activity tracking
+  - name: Groups
+    description: Social groups and collaborative exploration
+  - name: Scout
+    description: AI companion chat
+  - name: Neighborhoods
+    description: Seattle neighborhood boundaries
+  - name: Health
+    description: Server health check
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      operationId: healthCheck
+      responses:
+        "200":
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  # ── Auth ──────────────────────────────────────────
+  /auth/anonymous:
+    post:
+      tags: [Auth]
+      summary: Create anonymous session
+      description: Creates an anonymous user tied to a device ID. No sign-up required. Returns a JWT for subsequent requests.
+      operationId: anonymousAuth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnonymousAuthRequest"
+      responses:
+        "201":
+          description: Anonymous session created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnonymousAuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /auth/signup:
+    post:
+      tags: [Auth]
+      summary: Upgrade anonymous user to full account
+      description: Merges anonymous session data (fog, activities) into a new authenticated account. Username must be unique.
+      operationId: signUp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignUpRequest"
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: Username already taken
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh access token
+      operationId: refreshToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: New access token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ── Fog ───────────────────────────────────────────
+  /fog/clear:
+    post:
+      tags: [Fog]
+      summary: Clear fog tiles from GPS points
+      description: Accepts a batch of GPS points, calculates which 30m grid tiles are within clearing radius, marks them as cleared. Returns newly cleared tiles.
+      operationId: clearFog
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClearFogRequest"
+      responses:
+        "200":
+          description: Fog cleared
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClearFogResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /fog/coverage:
+    get:
+      tags: [Fog]
+      summary: Get coverage statistics
+      description: Returns city-wide and per-neighborhood coverage percentages, total cleared tiles, and roam range.
+      operationId: getCoverage
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Coverage stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /fog/tiles:
+    get:
+      tags: [Fog]
+      summary: Get all cleared tile coordinates
+      description: Returns every cleared tile for the authenticated user. Used by the client to render the fog overlay.
+      operationId: getFogTiles
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Tile list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TilesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ── Activities ────────────────────────────────────
+  /activities:
+    post:
+      tags: [Activities]
+      summary: Create a new activity
+      operationId: createActivity
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateActivityRequest"
+      responses:
+        "201":
+          description: Activity created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivityResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+    get:
+      tags: [Activities]
+      summary: List user activities
+      operationId: listActivities
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Activity list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivityListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /activities/{id}:
+    get:
+      tags: [Activities]
+      summary: Get activity detail with route
+      operationId: getActivity
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Activity detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivityResponse"
+        "404":
+          description: Activity not found
+
+  # ── Groups ───────────────────────────────────────
+  /groups:
+    post:
+      tags: [Groups]
+      summary: Create a group
+      description: "Free: max 1 group. Premium: unlimited."
+      operationId: createGroup
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGroupRequest"
+      responses:
+        "201":
+          description: Group created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupResponse"
+        "403":
+          description: Free tier group limit reached
+
+    get:
+      tags: [Groups]
+      summary: List user's groups
+      operationId: listGroups
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Group list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupListResponse"
+
+  /groups/{id}:
+    get:
+      tags: [Groups]
+      summary: Get group detail
+      operationId: getGroup
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Group detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupResponse"
+
+  /groups/{id}/invite:
+    post:
+      tags: [Groups]
+      summary: Invite user to group by username
+      operationId: inviteToGroup
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteRequest"
+      responses:
+        "200":
+          description: Invite sent
+        "404":
+          description: Username not found
+
+  /groups/{id}/fog:
+    get:
+      tags: [Groups]
+      summary: Get combined fog tiles for group
+      operationId: getGroupFog
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Combined group fog tiles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TilesResponse"
+
+  # ── Scout ─────────────────────────────────────────
+  /scout/chat:
+    post:
+      tags: [Scout]
+      summary: Send a message to Scout (AI companion)
+      description: "Free: 5 messages/day. Premium: unlimited. Model: Llama 3.1 8B via OpenRouter."
+      operationId: scoutChat
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScoutChatRequest"
+      responses:
+        "200":
+          description: Scout reply
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScoutChatResponse"
+        "429":
+          description: Daily chat limit reached (free tier)
+
+  # ── Neighborhoods ─────────────────────────────────
+  /neighborhoods:
+    get:
+      tags: [Neighborhoods]
+      summary: List all Seattle neighborhoods with boundaries
+      description: Returns ~35 neighborhoods with GeoJSON polygon boundaries. Public endpoint (no auth required).
+      operationId: listNeighborhoods
+      responses:
+        "200":
+          description: Neighborhood list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NeighborhoodListResponse"
+
+  # ── WebSocket ─────────────────────────────────────
+  /ws/group/{id}:
+    get:
+      tags: [Groups]
+      summary: WebSocket for real-time group fog updates
+      description: Connects to a WebSocket that pushes newly cleared tiles from group members in real time. Requires auth token as query param.
+      operationId: groupWebSocket
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "101":
+          description: WebSocket upgrade
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing or invalid auth token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    # ── Common ──
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+      required: [error]
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        uptime:
+          type: string
+          example: "2h30m15s"
+        timestamp:
+          type: string
+          format: date-time
+
+    # ── Auth ──
+    AnonymousAuthRequest:
+      type: object
+      properties:
+        device_id:
+          type: string
+          example: "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+      required: [device_id]
+
+    AnonymousAuthResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        access_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    SignUpRequest:
+      type: object
+      properties:
+        device_token:
+          type: string
+        username:
+          type: string
+          minLength: 3
+          maxLength: 20
+          pattern: "^[a-zA-Z0-9_]+$"
+        display_name:
+          type: string
+          maxLength: 100
+        auth_type:
+          type: string
+          enum: [apple, email]
+        auth_token:
+          type: string
+      required: [device_token, username, auth_type, auth_token]
+
+    AuthResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        is_premium:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+
+    RefreshRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+      required: [refresh_token]
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    # ── Fog ──
+    TileCoord:
+      type: object
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+
+    GPSPoint:
+      type: object
+      properties:
+        latitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+      required: [latitude, longitude]
+
+    ClearFogRequest:
+      type: object
+      properties:
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/GPSPoint"
+          minItems: 1
+          maxItems: 500
+      required: [points]
+
+    ClearFogResponse:
+      type: object
+      properties:
+        new_tiles_cleared:
+          type: integer
+        total_cleared:
+          type: integer
+        cleared_tiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/TileCoord"
+
+    CoverageResponse:
+      type: object
+      properties:
+        city_percent:
+          type: number
+          format: double
+        total_cleared:
+          type: integer
+        roam_range_meters:
+          type: number
+          format: double
+        neighborhoods:
+          type: array
+          items:
+            $ref: "#/components/schemas/NeighborhoodCoverage"
+
+    NeighborhoodCoverage:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        percent:
+          type: number
+          format: double
+        total_tiles:
+          type: integer
+        cleared_tiles:
+          type: integer
+
+    TilesResponse:
+      type: object
+      properties:
+        tiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/TileCoord"
+        total:
+          type: integer
+
+    # ── Activities ──
+    CreateActivityRequest:
+      type: object
+      properties:
+        activity_type:
+          type: string
+          enum: [walk, run]
+        start_time:
+          type: string
+          format: date-time
+        end_time:
+          type: string
+          format: date-time
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/GPSPoint"
+      required: [activity_type, start_time]
+
+    ActivityResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        activity_type:
+          type: string
+        start_time:
+          type: string
+          format: date-time
+        end_time:
+          type: string
+          format: date-time
+        distance_meters:
+          type: number
+          format: double
+        tiles_cleared:
+          type: integer
+        duration_sec:
+          type: integer
+
+    ActivityListResponse:
+      type: object
+      properties:
+        activities:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityResponse"
+        total:
+          type: integer
+
+    # ── Groups ──
+    CreateGroupRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+      required: [name]
+
+    InviteRequest:
+      type: object
+      properties:
+        username:
+          type: string
+      required: [username]
+
+    GroupResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        owner_id:
+          type: string
+          format: uuid
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupMember"
+        active_zone:
+          $ref: "#/components/schemas/GroupZone"
+        created_at:
+          type: string
+          format: date-time
+
+    GroupMember:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        display_name:
+          type: string
+        coverage_percent:
+          type: number
+          format: double
+        role:
+          type: string
+          enum: [owner, member]
+
+    GroupZone:
+      type: object
+      properties:
+        neighborhood_id:
+          type: string
+          format: uuid
+        neighborhood_name:
+          type: string
+        progress_percent:
+          type: number
+          format: double
+
+    GroupListResponse:
+      type: object
+      properties:
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupResponse"
+
+    # ── Scout ──
+    ScoutChatRequest:
+      type: object
+      properties:
+        message:
+          type: string
+          maxLength: 500
+        personality:
+          type: string
+          enum: [explorer, supporter, navigator]
+        context:
+          type: object
+          properties:
+            neighborhood:
+              type: string
+            coverage_percent:
+              type: number
+            pace:
+              type: string
+              enum: [walk, run]
+            weather:
+              type: string
+            tiles_cleared_session:
+              type: integer
+            roam_range_meters:
+              type: number
+            streak_weeks:
+              type: integer
+      required: [message, personality]
+
+    ScoutChatResponse:
+      type: object
+      properties:
+        reply:
+          type: string
+        remaining_chats:
+          type: integer
+          description: "-1 for premium (unlimited)"
+
+    # ── Neighborhoods ──
+    NeighborhoodResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        boundary:
+          type: array
+          description: "Array of [lng, lat] coordinate pairs forming the polygon"
+          items:
+            type: array
+            items:
+              type: number
+
+    NeighborhoodListResponse:
+      type: object
+      properties:
+        neighborhoods:
+          type: array
+          items:
+            $ref: "#/components/schemas/NeighborhoodResponse"
+        total:
+          type: integer
+
+    # ── WebSocket Messages ──
+    WSFogUpdate:
+      type: object
+      description: Pushed via WebSocket when a group member clears fog
+      properties:
+        type:
+          type: string
+          enum: [fog_update]
+        user_id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        tiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/TileCoord"
+        timestamp:
+          type: string
+          format: date-time
